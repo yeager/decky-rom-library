@@ -52,7 +52,7 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
     z-index:0
   }
   .game-detail__hero{
-    height: 190px;
+    min-height: 190px;
     overflow: hidden;
     position: relative;
     margin-top: 50px;
@@ -70,7 +70,7 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
 
   .game-detail__logo{
     position:static;
-    height: 180px;
+    height: 340px;
     margin-right:20px;
   }
 
@@ -248,6 +248,8 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   const [state, setState] = useState<any>({
     game: undefined,
     installing: undefined,
+    purchased: false,
+    gameUrl: undefined,
     emuDeckConfig: {
       systemOS: "",
     },
@@ -258,7 +260,7 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
-  let { game, installing, emuDeckConfig } = state;
+  let { game, installing, emuDeckConfig, purchased, gameUrl } = state;
   //
   // Const & Vars
   //
@@ -267,13 +269,46 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   //
   // Functions
   //
-  const installGame = (serverAPI: any, platform: string, name: string, url: string) => {
+
+  function cleanName(name) {
+    // Eliminar contenido entre paréntesis y corchetes
+    let nameCleaned = name.replace(/\(.*?\)/g, "").replace(/\[.*?\]/g, "");
+
+    // Reemplazar espacios y guiones por guion bajo
+    nameCleaned = nameCleaned.trim().replace(/[\s-]+/g, "_");
+
+    // Eliminar caracteres especiales específicos
+    nameCleaned = nameCleaned
+      .replace(/[+&!'’.]/g, "")
+      .replace(/_decrypted/g, "")
+      .replace(/decrypted/g, "")
+      .replace(/\.ps3/g, "");
+
+    // Convertir a minúsculas
+    nameCleaned = nameCleaned.toLowerCase();
+
+    return nameCleaned;
+  }
+
+  const installGame = (serverAPI: any, platform: string, name: string, url: string, game_id: string, price: any) => {
+    const token = localStorage.getItem("emudeck-store-token");
+
+    if (price == 0) {
+      const response = fetch("https://store.emudeck.com/rest/add-free-order.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ game_id: game_id }),
+      });
+    }
+
     setState({ ...state, installing: true });
-
-    console.log(`Store_installGame ${platform} ${name} ${url}`);
-
+    console.log(`Store_installGame ${platform} ${name} ${url} ${token} ${game_id}`);
     serverAPI
-      .callPluginMethod("emudeck", { command: `Store_installGame "${platform}" "${name}" "${url}"` })
+      .callPluginMethod("emudeck", {
+        command: `Store_installGame "${platform}" "${name}" "${url}" "${token}" "${game_id}"`,
+      })
       .then((response: any) => {
         const result = response.result;
         setInstalled(true);
@@ -287,11 +322,15 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
 
         const index = gamesJson.findIndex((item) => item.id === platform);
 
+        const settings: any = sessionStorage.getItem("rom_library_settings");
+        const settingsJson: any = JSON.parse(settings);
+        const { romsPath } = settingsJson;
+
         gamesJson[index].games.push({
-          name: nameGame,
+          name: cleanName(name),
           og_name: name,
-          filename: `/run/media/deck/EmuDeck/Emulation/roms/${platform}/${nameGame}.zip`,
-          file: nameGame,
+          filename: `${romsPath}/${platform}/${name}.zip`,
+          file: cleanName(name),
           img: `/customimages/retrolibrary/artwork/${platform}/media`,
           platform: platform,
         });
@@ -310,7 +349,7 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   const uninstallGame = (serverAPI: any, platform: string, name: string, url: string) => {
     setState({ ...state, installing: true });
     serverAPI
-      .callPluginMethod("emudeck", { command: `Store_uninstallGame ${platform} ${name} ${url}` })
+      .callPluginMethod("emudeck", { command: `Store_uninstallGame "${platform}" "${name}" "${url}"` })
       .then((response: any) => {
         const result = response.result;
         setInstalled(false);
@@ -342,8 +381,10 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   };
 
   const checkGame = (serverAPI: any, platform: string, name: string, url: string) => {
+    console.log(`Store_isGameInstalled "${platform}" "${name}" "${url}"`);
+
     serverAPI
-      .callPluginMethod("emudeck", { command: `Store_isGameInstalled ${platform} ${name} ${url}` })
+      .callPluginMethod("emudeck", { command: `Store_isGameInstalled "${platform}" "${name}" "${url}"` })
       .then((response: any) => {
         const result = response.result;
         if (result.includes("true")) {
@@ -361,7 +402,7 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
     const loginData = { email: email, password: password };
 
     try {
-      const response = await fetch("https://artwork.emudeck.com/paypal/login.php", {
+      const response = await fetch("https://store.emudeck.com/rest/login.php", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -382,17 +423,91 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
     }
   };
 
+  const handlePay = (game) => {
+    const token = localStorage.getItem("emudeck-store-token");
+    window.open(`https://store.emudeck.com/payment.php?id=${game.id}&token=${token}`, "_blank");
+  };
+
+  const checkOrder = (gameID) => {
+    const token = localStorage.getItem("emudeck-store-token");
+    if (token) {
+      fetch("https://store.emudeck.com/rest/login.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ token: token }),
+      })
+        .then((response) => response.json())
+        .then((data) => {
+          console.log("login:" + { data });
+          if (data.status == "success") {
+            setLogin(true);
+          } else {
+            setLogin(false);
+          }
+        });
+    } else {
+      setLogin(false);
+    }
+  };
+
   //
   // UseEffects
   //
 
   //Login
   useEffect(() => {
-    if (game && game.price && game.price > 0) {
-      const token = localStorage.getItem("emudeck-store-token");
+    const token = localStorage.getItem("emudeck-store-token");
+    //Game purchased?
+    if (game && game.price && game.price > 0 && gameUrl === undefined) {
+      fetch("https://store.emudeck.com/rest/check-order.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ token: token, game_id: game.id }),
+      })
+        .then((response) => response.json())
+        .then((data) => {
+          if (data.status == "success") {
+            fetch("https://store.emudeck.com/rest/generate-link.php", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ token: token, game_id: game.id, type: "file" }),
+            })
+              .then((response) => response.json())
+              .then((data) => {
+                console.log("generate paid:" + { data });
+                if (data.status == "success") {
+                  setState({ ...state, purchased: true, gameUrl: data.url });
+                }
+              });
+          }
+        });
+    } else if (game && gameUrl === undefined) {
+      fetch("https://store.emudeck.com/rest/generate-link.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ token: token, game_id: game.id, type: "file" }),
+      })
+        .then((response) => response.json())
+        .then((data) => {
+          const url = data.url;
+          console.log({ data });
+          if (data.status == "success") {
+            setState({ ...state, gameUrl: data.url });
+          }
+        });
+    }
+    if (game && game.price && game.price > 0 && gameUrl === undefined) {
       console.log({ token });
       if (token) {
-        fetch("https://artwork.emudeck.com/paypal/login.php", {
+        fetch("https://store.emudeck.com/rest/login.php", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -415,6 +530,10 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
       setLogin(true);
     }
   }, [game]);
+
+  useEffect(() => {
+    console.log({ gameUrl });
+  }, [gameUrl]);
 
   useEffect(() => {
     getDataSettings(serverAPI, setState, state);
@@ -467,10 +586,6 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
   // Render
   //
 
-  const handlePay = (amount) => {
-    window.open(`https://artwork.emudeck.com/paypal?amount=${amount}&token=35ddcd33abac842d9b8425a3e794cf66`, "_blank");
-  };
-
   return (
     <>
       <style>{` ${styles} `}</style>
@@ -483,9 +598,18 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
         <>
           <div className="container--scroll">
             <div className="game-detail">
-              <img src={`${game.pictures.screenshots[0]}`} className="game-detail__blur" />
+              <img
+                src={`/customimages/retrolibrary/artwork/${game.platform}/media/box2dfront/${game.name}.jpg`}
+                className="game-detail__blur"
+              />
               <div className="game-detail__hero">
-                <img className="game-detail__logo" src={`${game.pictures.titlescreens[0]}`} alt={game.name} />
+                <video
+                  className="game-detail__logo"
+                  autoPlay
+                  loop
+                  muted
+                  poster={`https://f005.backblazeb2.com/file/emudeck-artwork/${game.platform}/media/screenshot/${game.name}.png`}
+                  src={`https://f005.backblazeb2.com/file/emudeck-artwork/${game.platform}/media/video/${game.name}.webm`}></video>
                 <div className="game-detail__tabs">
                   {game && game.description && (
                     <>
@@ -503,13 +627,32 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
               <div className="game-detail-data">
                 <div className="game-detail__info">
                   <div className="game-detail__info-btn _3cI5TXsFX3bvpR-7EBOtxq">
-                    {installing === undefined && !installed && game.price > 0 && login && (
-                      <Button
-                        onClick={() => handlePay(game.price)}
-                        className="game-detail__play-btn _3ydigb6zZAjJ0JCDgHwSYA _2AzIX5kl9k6JnxLfR5H4kX">
-                        Buy ( ${game.price} )
-                      </Button>
-                    )}
+                    {/* Buy button */}
+                    {installing === undefined &&
+                      !installed &&
+                      game.price > 0 &&
+                      login &&
+                      purchased == false &&
+                      gameUrl !== undefined && (
+                        <Button
+                          onClick={() => handlePay(game)}
+                          className="game-detail__play-btn _3ydigb6zZAjJ0JCDgHwSYA _2AzIX5kl9k6JnxLfR5H4kX">
+                          Buy ( ${game.price} )
+                        </Button>
+                      )}
+
+                    {installing === undefined &&
+                      !installed &&
+                      game.price > 0 &&
+                      login &&
+                      purchased == true &&
+                      gameUrl !== undefined && (
+                        <Button
+                          onClick={() => installGame(serverAPI, game.platform, game.name, gameUrl, game.id, game.price)}
+                          className="game-detail__play-btn _3ydigb6zZAjJ0JCDgHwSYA _2AzIX5kl9k6JnxLfR5H4kX">
+                          Download
+                        </Button>
+                      )}
 
                     {login === false && game.price > 0 && (
                       <form>
@@ -550,14 +693,14 @@ const GameDetailStore: VFC<{ serverAPI: any; game_name_platform: any }> = ({ ser
                       </form>
                     )}
 
-                    {installing === undefined && !installed && game.price < 1 && (
+                    {installing === undefined && !installed && game.price < 1 && gameUrl !== undefined && (
                       <Button
                         ref={buttonRef}
                         focusable={true}
                         noFocusRing={false}
                         disabled={installing}
                         className="game-detail__play-btn _3ydigb6zZAjJ0JCDgHwSYA _2AzIX5kl9k6JnxLfR5H4kX"
-                        onClick={() => installGame(serverAPI, game.platform, game.name, game.file)}>
+                        onClick={() => installGame(serverAPI, game.platform, game.name, gameUrl, game.id, game.price)}>
                         Install free game
                       </Button>
                     )}
